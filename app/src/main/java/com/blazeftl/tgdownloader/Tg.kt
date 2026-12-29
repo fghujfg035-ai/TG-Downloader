@@ -400,6 +400,28 @@ object Tg {
         return msg.toMedia() ?: throw TdError(400, "That message has no downloadable file.")
     }
 
+    /** Resolves a link and returns every file in its album, or just the message when it isn't part of one. */
+    suspend fun resolveAlbum(url: String): Album {
+        val info = send(TdApi.GetMessageLinkInfo().apply { this.url = url })
+        val msg = info.message
+            ?: throw TdError(404, "Message not found. Join the chat first or check the link.")
+        if (msg.isSelfDestructing()) throw TdError(403, "Self-destructing media can't be downloaded.")
+        val linked = msg.toMedia() ?: throw TdError(400, "That message has no downloadable file.")
+        val albumId = msg.mediaAlbumId
+        if (albumId == 0L) return Album(listOf(linked), linked)
+        // Telegram albums are contiguous ids with the same mediaAlbumId, at most 10 per group.
+        val first = (msg.id - 10).coerceAtLeast(1L)
+        val ids = (first..(msg.id + 10)).toList().toLongArray()
+        val out = send(TdApi.GetMessages().apply {
+            this.chatId = msg.chatId
+            this.messageIds = ids
+        }).messages.mapNotNull { m ->
+            m?.let { if (it.mediaAlbumId == albumId) it.toMedia() else null }
+        }.sortedBy { it.messageId }
+        if (out.isEmpty()) throw TdError(400, "That message has no downloadable file.")
+        return Album(out, linked)
+    }
+
     // ---- sync / files / storage ------------------------------------------
 
     fun openChat(id: Long) = fire(TdApi.OpenChat().apply { chatId = id })

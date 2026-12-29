@@ -22,6 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -38,17 +42,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.blazeftl.tgdownloader.Album
 import com.blazeftl.tgdownloader.BuildConfig
 import com.blazeftl.tgdownloader.ChatItem
 import com.blazeftl.tgdownloader.ChatKind
 import com.blazeftl.tgdownloader.DlJob
 import com.blazeftl.tgdownloader.Downloads
 import com.blazeftl.tgdownloader.Filter
+import com.blazeftl.tgdownloader.Kind
 import com.blazeftl.tgdownloader.Media
 import com.blazeftl.tgdownloader.Prefs
 import com.blazeftl.tgdownloader.Saver
@@ -128,6 +136,7 @@ fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit, goSettings: () 
     val byKey = remember(jobs) { jobs.associateBy { it.key } }
     val recent = remember(jobs) { jobs.filter { it.status == Status.DONE }.take(3) }
     var details by remember { mutableStateOf<String?>(null) }
+    var albums by remember { mutableStateOf<List<Album>?>(null) }
 
     LaunchedEffect(shared) {
         shared?.let { input = it; Shared.text.value = null }
@@ -141,16 +150,22 @@ fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit, goSettings: () 
         }
         busy = true
         scope.launch {
-            results = urls.map { u ->
-                async<LinkRes> {
-                    try {
-                        LinkRes.Ok(Tg.resolveLink(u))
-                    } catch (e: Exception) {
-                        LinkRes.Err(u, e.message ?: "Failed to resolve")
-                    }
-                }
-            }.awaitAll()
-            Downloads.enqueueAll(results.filterIsInstance<LinkRes.Ok>().map { it.m })
+            val perLink = urls.map { u -> async { u to runCatching { Tg.resolveAlbum(u) } } }.awaitAll()
+            val resList = ArrayList<LinkRes>()
+            val singles = ArrayList<Media>()
+            val groups = ArrayList<Album>()
+            for ((u, r) in perLink) {
+                r.fold(
+                    onSuccess = { a ->
+                        a.items.forEach { resList.add(LinkRes.Ok(it)) }
+                        if (a.items.size > 1) groups.add(a) else singles.addAll(a.items)
+                    },
+                    onFailure = { resList.add(LinkRes.Err(u, it.message ?: "Failed to resolve")) },
+                )
+            }
+            results = resList
+            Downloads.enqueueAll(singles)
+            if (groups.isEmpty()) input = "" else albums = groups
             busy = false
         }
     }
@@ -230,6 +245,101 @@ fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit, goSettings: () 
         }
     }
     details?.let { key -> JobSheet(key) { details = null } }
+    albums?.let { groups ->
+        AlbumPickerDialog(
+            items = groups.flatMap { it.items },
+            initialSelected = groups.map { it.linked.key }.toSet(),
+            onConfirm = { sel -> Downloads.enqueueAll(sel); albums = null; input = "" },
+            onDismiss = { albums = null },
+        )
+    }
+}
+
+private fun middleEllipsize(name: String, max: Int = 24): String {
+    if (name.length <= max) return name
+    val dot = name.lastIndexOf('.')
+    val hasExt = dot > 0 && name.length - dot <= 8
+    val ext = if (hasExt) name.substring(dot) else ""
+    val base = if (hasExt) name.substring(0, dot) else name
+    val budget = max - ext.length
+    if (budget < 4) return name.take(max - 1) + "…"
+    val headLen = budget / 2
+    val tailLen = budget - 1 - headLen
+    return base.take(headLen) + "…" + base.takeLast(tailLen) + ext
+}
+
+@Composable
+fun AlbumPickerDialog(
+    items: List<Media>,
+    initialSelected: Set<String>,
+    onConfirm: (List<Media>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selected by remember(items, initialSelected) { mutableStateOf(initialSelected) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.Collections, null) },
+        title = { Text("Select files to download") },
+        text = {
+            Column {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 96.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                ) {
+                    items(items, key = { it.key }) { m ->
+                        val on = m.key in selected
+                        AlbumCell(m, on) { selected = if (on) selected - m.key else selected + m.key }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        selected = if (selected.size == items.size) emptySet() else items.map { it.key }.toSet()
+                    }) { Text(if (selected.size == items.size) "Clear all" else "Select all") }
+                    Spacer(Modifier.weight(1f))
+                    Text("${selected.size} selected", color = Muted, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = selected.isNotEmpty(), onClick = { onConfirm(items.filter { it.key in selected }) }) {
+                Text("Download (${selected.size})")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun AlbumCell(m: Media, selected: Boolean, onToggle: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggle).padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            Thumb(m.mini, m.thumbId, lookOf(m.kind, m.name), size = 92.dp, shape = RoundedCornerShape(12.dp), play = m.kind == Kind.VIDEO)
+            Box(
+                Modifier.padding(4.dp).size(24.dp).clip(CircleShape)
+                    .background(if (selected) Primary else Color.Black.copy(alpha = 0.4f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            middleEllipsize(m.name),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            fontSize = 12.sp,
+            lineHeight = 14.sp,
+            textAlign = TextAlign.Center,
+            color = if (selected) Ink else Muted,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 // ------------------------------------------------------------------ Browse

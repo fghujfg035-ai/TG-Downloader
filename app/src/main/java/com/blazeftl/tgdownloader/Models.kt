@@ -36,6 +36,9 @@ class Media(
 
 class Page(val items: List<Media>, val next: Long)
 
+/** A link's media plus every file in its album (a single item when not part of one). */
+class Album(val items: List<Media>, val linked: Media)
+
 /** New media message or deleted messages in a chat, pushed by TDLib updates. */
 class MediaEvent(val chatId: Long, val media: Media?, val deleted: List<Long>)
 
