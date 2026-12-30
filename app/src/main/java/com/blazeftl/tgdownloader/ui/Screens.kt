@@ -246,9 +246,11 @@ fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit, goSettings: () 
     }
     details?.let { key -> JobSheet(key) { details = null } }
     albums?.let { groups ->
+        val pickerItems = remember(groups) { groups.flatMap { it.items } }
+        val pickerInitial = remember(groups) { groups.map { it.linked.key }.toSet() }
         AlbumPickerDialog(
-            items = groups.flatMap { it.items },
-            initialSelected = groups.map { it.linked.key }.toSet(),
+            items = pickerItems,
+            initialSelected = pickerInitial,
             onConfirm = { sel -> Downloads.enqueueAll(sel); albums = null; input = "" },
             onDismiss = { albums = null },
         )
@@ -275,7 +277,7 @@ fun AlbumPickerDialog(
     onConfirm: (List<Media>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var selected by remember(items, initialSelected) { mutableStateOf(initialSelected) }
+    var selected by remember(items) { mutableStateOf(initialSelected) }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Collections, null) },

@@ -408,7 +408,11 @@ object Tg {
         if (msg.isSelfDestructing()) throw TdError(403, "Self-destructing media can't be downloaded.")
         val linked = msg.toMedia() ?: throw TdError(400, "That message has no downloadable file.")
         val albumId = msg.mediaAlbumId
-        if (albumId == 0L) return Album(listOf(linked), linked)
+        Log.i(TAG, "resolveAlbum url=$url chat=${msg.chatId} msg=${msg.id} albumId=$albumId")
+        if (albumId == 0L) {
+            Log.i(TAG, "resolveAlbum no album (albumId=0) -> single download")
+            return Album(listOf(linked), linked)
+        }
         // Telegram albums are contiguous message ids, at most 10 per group. Fetch neighbours
         // one by one so a missing/inaccessible id only skips that one instead of failing the
         // whole request (TDLib throws "Invalid message identifier" for unknown ids).
@@ -419,6 +423,7 @@ object Tg {
             }.awaitAll()
         }.mapNotNull { r -> r.getOrNull()?.takeIf { it.mediaAlbumId == albumId }?.toMedia() }
         val out = (listOf(linked) + siblings).sortedBy { it.messageId }
+        Log.i(TAG, "resolveAlbum album members=${out.size} (siblings=${siblings.size})")
         return Album(out, linked)
     }
 
