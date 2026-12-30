@@ -401,7 +401,10 @@ object Downloads {
                         error = o.optString("error").ifBlank { null }, savedUri = o.optString("uri").ifBlank { null },
                         addedAt = o.optLong("addedAt"),
                         mini = o.optString("mini").takeIf { it.isNotBlank() }?.let { Base64.decode(it, Base64.NO_WRAP) },
-                        thumbId = o.optInt("thumb", 0),
+                        // TDLib file.id is session-local and reassigned on every restart, so a
+                        // persisted thumbnail id points at the wrong file. Drop it and fall back
+                        // to the persisted minithumbnail, which is stable and correct.
+                        thumbId = 0,
                     )
                 )
             }

@@ -409,16 +409,16 @@ object Tg {
         val linked = msg.toMedia() ?: throw TdError(400, "That message has no downloadable file.")
         val albumId = msg.mediaAlbumId
         if (albumId == 0L) return Album(listOf(linked), linked)
-        // Telegram albums are contiguous ids with the same mediaAlbumId, at most 10 per group.
-        val first = (msg.id - 10).coerceAtLeast(1L)
-        val ids = (first..(msg.id + 10)).toList().toLongArray()
-        val out = send(TdApi.GetMessages().apply {
-            this.chatId = msg.chatId
-            this.messageIds = ids
-        }).messages.mapNotNull { m ->
-            m?.let { if (it.mediaAlbumId == albumId) it.toMedia() else null }
-        }.sortedBy { it.messageId }
-        if (out.isEmpty()) throw TdError(400, "That message has no downloadable file.")
+        // Telegram albums are contiguous message ids, at most 10 per group. Fetch neighbours
+        // one by one so a missing/inaccessible id only skips that one instead of failing the
+        // whole request (TDLib throws "Invalid message identifier" for unknown ids).
+        val ids = ((msg.id - 10).coerceAtLeast(1L)..(msg.id + 10)).filter { it != msg.id }
+        val siblings = coroutineScope {
+            ids.map { id ->
+                async { runCatching { send(TdApi.GetMessage().apply { chatId = msg.chatId; messageId = id }) } }
+            }.awaitAll()
+        }.mapNotNull { r -> r.getOrNull()?.takeIf { it.mediaAlbumId == albumId }?.toMedia() }
+        val out = (listOf(linked) + siblings).sortedBy { it.messageId }
         return Album(out, linked)
     }
 
