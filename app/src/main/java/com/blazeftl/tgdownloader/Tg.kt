@@ -413,10 +413,17 @@ object Tg {
             Log.i(TAG, "resolveAlbum no album (albumId=0) -> single download")
             return Album(listOf(linked), linked)
         }
-        // Telegram albums are contiguous message ids, at most 10 per group. Fetch neighbours
-        // one by one so a missing/inaccessible id only skips that one instead of failing the
-        // whole request (TDLib throws "Invalid message identifier" for unknown ids).
-        val ids = ((msg.id - 10).coerceAtLeast(1L)..(msg.id + 10)).filter { it != msg.id }
+        // TDLib MessageId layout: server_message_id is stored shifted left by 20 bits
+        // (|server_message_id(31)|local_id(17)|0|type(2)|), so the API message.id of two
+        // consecutive messages differs by 1<<20, not 1. Albums are contiguous server ids
+        // (at most 10 per group), so the neighbours are msg.id +/- k*(1<<20).
+        // Fetch them one by one so a missing/inaccessible id only skips that one instead of
+        // failing the whole request (TDLib throws "Invalid message identifier" for unknown ids).
+        val step = 1L shl 20
+        val ids = (-10L..10L).mapNotNull { k ->
+            val id = msg.id + k * step
+            if (k == 0L || id <= 0L) null else id
+        }
         val siblings = coroutineScope {
             ids.map { id ->
                 async { runCatching { send(TdApi.GetMessage().apply { chatId = msg.chatId; messageId = id }) } }
