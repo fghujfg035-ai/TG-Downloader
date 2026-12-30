@@ -340,6 +340,25 @@ fun Thumb(
     }
 }
 
+/** Thumbnail for a download job: for finished files it uses the saved file (clear), otherwise TDLib's thumb. */
+@Composable
+fun JobThumb(j: DlJob, size: Dp = 52.dp, shape: Shape = RoundedCornerShape(16.dp)) {
+    val look = lookOf(j.kind, j.name)
+    if (j.status == Status.DONE && j.savedUri != null) {
+        val px = with(LocalDensity.current) { size.roundToPx() }
+        val saved by rememberSavedThumb(j.savedUri!!, j.kind, px)
+        Box(Modifier.size(size).clip(shape).background(look.bg), contentAlignment = Alignment.Center) {
+            val img = saved
+            if (img != null) {
+                Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (j.kind == Kind.VIDEO || j.kind == Kind.ANIM) Icon(Icons.Rounded.PlayArrow, null, tint = Color.White)
+            } else Icon(look.icon, null, tint = look.fg)
+        }
+    } else {
+        Thumb(j.mini, j.thumbId, look, size, shape, play = j.kind == Kind.VIDEO || j.kind == Kind.ANIM)
+    }
+}
+
 /** Round profile picture with an initial as fallback. */
 @Composable
 fun Avatar(fileId: Int, name: String, size: Dp) {
@@ -520,7 +539,7 @@ fun JobRow(
         modifier = modifier,
         colors = ListItemDefaults.segmentedColors(containerColor = CardBg),
         verticalAlignment = Alignment.CenterVertically,
-        leadingContent = { Thumb(j.mini, j.thumbId, lookOf(j.kind, j.name), play = j.kind == Kind.VIDEO) },
+        leadingContent = { JobThumb(j) },
         trailingContent = {
             if (selectMode) Icon(
                 if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null,
@@ -661,7 +680,7 @@ fun JobSheet(key: String, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Thumb(j.mini, j.thumbId, lookOf(j.kind, j.name))
+                JobThumb(j)
                 Spacer(Modifier.width(12.dp))
                 Text(j.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close") }
